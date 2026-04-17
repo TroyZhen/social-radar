@@ -1,0 +1,525 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Social Radar — Binance Square Hot Symbol Tracker</title>
+  <meta name="description" content="Real-time social intelligence from Binance Square. Track trending crypto symbols, mention velocity, and social heat scores.">
+  <link rel="stylesheet" href="/static/style.css">
+</head>
+<body>  
+<div class="app-container">
+
+  <!-- ── Header ──────────────────────────────────────────────────── -->
+  <header class="header">
+    <div class="header-left">
+      <div class="header-logo">📡</div>
+      <div>
+        <h1 class="header-title">Social Radar</h1>
+        <p class="header-subtitle">Binance Square — Hot Symbol Tracker</p>
+      </div>
+    </div>
+    <div class="header-right">
+      <div class="pulse-indicator">
+        <span class="pulse-dot" id="statusDot"></span>
+        <span id="statusText">Connecting…</span>
+      </div>
+      <span class="cycle-badge" id="cycleBadge">Cycle #0</span>
+    </div>
+  </header>
+
+  <!-- ── Rapid Risers Strip ──────────────────────────────────────── -->
+  <div class="risers-strip empty" id="risersStrip">
+    <span class="risers-label">🔥 Rapid Risers</span>
+    <div class="risers-scroll" id="risersScroll">
+      <span style="color: var(--text-muted); font-size: 0.8rem;">Waiting for data…</span>
+    </div>
+  </div>
+
+  <!-- ── Main Grid ───────────────────────────────────────────────── -->
+  <div class="section-grid">
+
+    <!-- Leaderboard -->
+    <div class="glass-card">
+      <div class="card-header">
+        <span class="card-title">🏆 Heat Leaderboard</span>
+        <span class="card-count" id="symbolCount">0 symbols</span>
+      </div>
+      <div style="max-height: 620px; overflow-y: auto;">
+        <table class="leaderboard-table">
+          <thead>
+            <tr>
+              <th class="col-rank">#</th>
+              <th>Symbol</th>
+              <th class="col-price">Price</th>
+              <th class="col-price-change">24h</th>
+              <th class="col-mentions">Mentions</th>
+              <th class="col-heat">Heat Score</th>
+              <th class="sparkline-cell">Chart</th>
+            </tr>
+          </thead>
+          <tbody id="leaderboardBody">
+            <tr>
+              <td colspan="7" class="no-data-placeholder">
+                <div class="icon">📡</div>
+                Scanning Binance Square…
+              </td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+    </div>
+
+    <!-- Sidebar -->
+    <div style="display: flex; flex-direction: column; gap: 20px;">
+
+      <!-- New Entries -->
+      <div class="glass-card">
+        <div class="card-header">
+          <span class="card-title">✨ New Entries</span>
+          <span class="card-count" id="newCount">0</span>
+        </div>
+        <div class="new-entries-list" id="newEntriesList">
+          <div class="no-data-placeholder">
+            <div class="icon">🔭</div>
+            Watching for new symbols…
+          </div>
+        </div>
+      </div>
+
+      <!-- Trending Hashtags -->
+      <div class="glass-card">
+        <div class="card-header">
+          <span class="card-title"># Trending Topics</span>
+          <span class="card-count" id="hashtagCount">0</span>
+        </div>
+        <div class="new-entries-list" id="hashtagsList">
+          <div class="no-data-placeholder">
+            <div class="icon">#</div>
+            Loading hashtags…
+          </div>
+        </div>
+      </div>
+
+    </div>
+
+  </div>
+
+  <!-- ── Footer ──────────────────────────────────────────────────── -->
+  <footer class="footer">
+    <div class="footer-stats">
+      <div class="footer-stat">
+        Posts scanned: <span class="footer-stat-value" id="statPosts">0</span>
+      </div>
+      <div class="footer-stat">
+        Mentions: <span class="footer-stat-value" id="statMentions">0</span>
+      </div>
+      <div class="footer-stat">
+        Uptime: <span class="footer-stat-value" id="statUptime">0s</span>
+      </div>
+      <div class="footer-stat">
+        Last update: <span class="footer-stat-value" id="statLastUpdate">—</span>
+      </div>
+    </div>
+    <span class="footer-branding">Social Radar v1.0</span>
+  </footer>
+
+</div>
+
+<script>
+// ── Config ──────────────────────────────────────────────────────────
+const REFRESH_INTERVAL = 30_000; // 30s
+const API_BASE = '';
+
+// ── State ────────────────────────────────────────────────────────────
+let lastData = null;
+let maxHeat = 100;
+
+// ── Helpers ──────────────────────────────────────────────────────────
+
+function formatPrice(price) {
+  if (price == null) return '—';
+  if (price >= 1000) return '$' + price.toLocaleString('en-US', { maximumFractionDigits: 2 });
+  if (price >= 1) return '$' + price.toFixed(2);
+  if (price >= 0.001) return '$' + price.toFixed(4);
+  return '$' + price.toFixed(6);
+}
+
+function formatChange(change) {
+  if (change == null) return '—';
+  const sign = change >= 0 ? '+' : '';
+  return sign + change.toFixed(2) + '%';
+}
+
+function formatUptime(seconds) {
+  if (seconds < 60) return seconds + 's';
+  if (seconds < 3600) return Math.floor(seconds / 60) + 'm';
+  const h = Math.floor(seconds / 3600);
+  const m = Math.floor((seconds % 3600) / 60);
+  return h + 'h ' + m + 'm';
+}
+
+function timeAgo(ts) {
+  if (!ts) return '—';
+  const diff = Date.now() / 1000 - ts;
+  if (diff < 60) return Math.floor(diff) + 's ago';
+  if (diff < 3600) return Math.floor(diff / 60) + 'm ago';
+  return Math.floor(diff / 3600) + 'h ago';
+}
+
+function getHeatClass(score, max) {
+  const pct = score / Math.max(max, 1);
+  if (pct >= 0.75) return 'nuclear';
+  if (pct >= 0.45) return 'hot';
+  return '';
+}
+
+function getRankClass(rank) {
+  if (rank === 1) return 'top-1';
+  if (rank === 2) return 'top-2';
+  if (rank === 3) return 'top-3';
+  return '';
+}
+
+function heatColor(score, max) {
+  const pct = score / Math.max(max, 1);
+  if (pct >= 0.75) return 'var(--accent-hot)';
+  if (pct >= 0.5) return 'var(--accent-warm)';
+  if (pct >= 0.25) return 'var(--accent-gold)';
+  return 'var(--text-secondary)';
+}
+
+function getSymbolColor(code) {
+  // Deterministic color from code hash
+  let hash = 0;
+  for (let i = 0; i < code.length; i++) {
+    hash = code.charCodeAt(i) + ((hash << 5) - hash);
+  }
+  const hue = Math.abs(hash) % 360;
+  return `hsl(${hue}, 55%, 55%)`;
+}
+
+// ── Sparkline Renderer ───────────────────────────────────────────────
+
+function drawSparkline(canvas, data, isPositive) {
+  if (!data || data.length < 2) return;
+  const ctx = canvas.getContext('2d');
+  const w = canvas.width = canvas.offsetWidth * 2;
+  const h = canvas.height = canvas.offsetHeight * 2;
+  ctx.scale(2, 2);
+  const cw = canvas.offsetWidth;
+  const ch = canvas.offsetHeight;
+
+  const min = Math.min(...data);
+  const max = Math.max(...data);
+  const range = max - min || 1;
+
+  const color = isPositive ? '#22c55e' : '#ef4444';
+
+  ctx.beginPath();
+  ctx.strokeStyle = color;
+  ctx.lineWidth = 1.5;
+  ctx.lineJoin = 'round';
+
+  data.forEach((val, i) => {
+    const x = (i / (data.length - 1)) * cw;
+    const y = ch - ((val - min) / range) * (ch - 4) - 2;
+    if (i === 0) ctx.moveTo(x, y);
+    else ctx.lineTo(x, y);
+  });
+  ctx.stroke();
+
+  // Gradient fill
+  const lastX = cw;
+  const gradient = ctx.createLinearGradient(0, 0, 0, ch);
+  gradient.addColorStop(0, isPositive ? 'rgba(34,197,94,0.15)' : 'rgba(239,68,68,0.15)');
+  gradient.addColorStop(1, 'rgba(0,0,0,0)');
+
+  ctx.lineTo(lastX, ch);
+  ctx.lineTo(0, ch);
+  ctx.closePath();
+  ctx.fillStyle = gradient;
+  ctx.fill();
+}
+
+// ── Data Fetching ────────────────────────────────────────────────────
+
+async function fetchTrending() {
+  try {
+    const resp = await fetch(API_BASE + '/api/trending');
+    if (!resp.ok) throw new Error('HTTP ' + resp.status);
+    return await resp.json();
+  } catch (e) {
+    console.error('Failed to fetch trending:', e);
+    return null;
+  }
+}
+
+async function fetchRisers() {
+  try {
+    const resp = await fetch(API_BASE + '/api/risers');
+    if (!resp.ok) throw new Error('HTTP ' + resp.status);
+    return await resp.json();
+  } catch (e) {
+    console.error('Failed to fetch risers:', e);
+    return null;
+  }
+}
+
+async function fetchStats() {
+  try {
+    const resp = await fetch(API_BASE + '/api/stats');
+    if (!resp.ok) throw new Error('HTTP ' + resp.status);
+    return await resp.json();
+  } catch (e) {
+    console.error('Failed to fetch stats:', e);
+    return null;
+  }
+}
+
+// ── Rendering ────────────────────────────────────────────────────────
+
+function renderLeaderboard(symbols) {
+  const tbody = document.getElementById('leaderboardBody');
+  
+  if (!symbols || symbols.length === 0) {
+    tbody.innerHTML = `
+      <tr>
+        <td colspan="7" class="no-data-placeholder">
+          <div class="icon">📡</div>
+          Scanning Binance Square…<br>
+          <small style="color: var(--text-muted)">Data appears after the first polling cycle (~90s)</small>
+        </td>
+      </tr>
+    `;
+    document.getElementById('symbolCount').textContent = '0 symbols';
+    return;
+  }
+
+  maxHeat = Math.max(...symbols.map(s => s.heat_score), 1);
+  document.getElementById('symbolCount').textContent = symbols.length + ' symbols';
+
+  tbody.innerHTML = symbols.map((s, i) => {
+    const rank = i + 1;
+    const changeClass = (s.price_change_24h || 0) >= 0 ? 'positive' : 'negative';
+    const heatPct = Math.min((s.heat_score / maxHeat) * 100, 100);
+    const heatCls = getHeatClass(s.heat_score, maxHeat);
+    const tags = [];
+    if (s.is_rapid_riser) tags.push('<span class="tag tag-riser">🔥 riser</span>');
+    if (s.is_new_entry) tags.push('<span class="tag tag-new">✨ new</span>');
+    if (s.influencer_mentions > 0) tags.push('<span class="tag tag-influencer">⭐ KOL</span>');
+    const symbolColor = getSymbolColor(s.code);
+
+    return `
+      <tr>
+        <td class="col-rank">
+          <span class="rank-num ${getRankClass(rank)}">${rank}</span>
+        </td>
+        <td>
+          <div class="symbol-cell">
+            <div class="symbol-icon" style="background: ${symbolColor}">${s.code.slice(0, 2)}</div>
+            <div>
+              <div class="symbol-name">${s.code}${tags.join('')}</div>
+              <div class="symbol-pair">${s.symbol}</div>
+            </div>
+          </div>
+        </td>
+        <td class="col-price">
+          <span class="price-value">${formatPrice(s.price)}</span>
+        </td>
+        <td>
+          <span class="price-change ${changeClass}">${formatChange(s.price_change_24h)}</span>
+        </td>
+        <td class="mentions-cell">
+          <div class="mentions-1h">${s.mentions_1h}</div>
+          <div class="mentions-detail">${s.mentions_6h} / ${s.mentions_24h}</div>
+        </td>
+        <td class="heat-cell">
+          <div class="heat-bar-container">
+            <span class="heat-value" style="color: ${heatColor(s.heat_score, maxHeat)}">${s.heat_score}</span>
+            <div class="heat-bar">
+              <div class="heat-bar-fill ${heatCls}" style="width: ${heatPct}%"></div>
+            </div>
+          </div>
+        </td>
+        <td class="sparkline-cell">
+          <canvas class="sparkline-canvas" data-sparkline='${JSON.stringify(s.sparkline || [])}' data-positive="${(s.price_change_24h || 0) >= 0}"></canvas>
+        </td>
+      </tr>
+    `;
+  }).join('');
+
+  // Draw sparklines
+  requestAnimationFrame(() => {
+    document.querySelectorAll('.sparkline-canvas').forEach(canvas => {
+      try {
+        const data = JSON.parse(canvas.dataset.sparkline);
+        const positive = canvas.dataset.positive === 'true';
+        if (data.length >= 2) drawSparkline(canvas, data, positive);
+      } catch (e) {}
+    });
+  });
+}
+
+function renderRisers(risers) {
+  const strip = document.getElementById('risersStrip');
+  const scroll = document.getElementById('risersScroll');
+
+  if (!risers || risers.length === 0) {
+    strip.classList.add('empty');
+    scroll.innerHTML = '<span style="color: var(--text-muted); font-size: 0.8rem;">No rapid risers detected</span>';
+    return;
+  }
+
+  strip.classList.remove('empty');
+  scroll.innerHTML = risers.map(r => {
+    const vel = r.mention_velocity != null ? `+${r.mention_velocity.toFixed(0)}%` : 
+                (r.price_change_24h != null ? `${r.price_change_24h >= 0 ? '+' : ''}${r.price_change_24h.toFixed(1)}%` : '');
+    return `
+      <div class="riser-chip">
+        ${r.code}
+        <span class="riser-velocity">${vel}</span>
+      </div>
+    `;
+  }).join('');
+}
+
+function renderHashtags(hashtags) {
+  const list = document.getElementById('hashtagsList');
+  const count = document.getElementById('hashtagCount');
+
+  if (!hashtags || hashtags.length === 0) {
+    count.textContent = '0';
+    list.innerHTML = '<div class="no-data-placeholder"><div class="icon">#</div>Loading hashtags…</div>';
+    return;
+  }
+
+  count.textContent = hashtags.length.toString();
+  list.innerHTML = hashtags.map(h => `
+    <div class="new-entry-item">
+      <div class="new-entry-left">
+        <div class="new-entry-icon" style="background: rgba(155,114,255,0.12); color: var(--accent-purple); border-color: rgba(155,114,255,0.25)">#</div>
+        <div>
+          <div class="new-entry-name" style="font-size: 0.78rem">${h.tag.length > 28 ? h.tag.slice(0, 28) + '…' : h.tag}</div>
+          <div class="new-entry-time">${h.discussing.toLocaleString()} discussing</div>
+        </div>
+      </div>
+      <div class="new-entry-right">
+        <div class="new-entry-mentions">${h.views >= 1000 ? (h.views / 1000).toFixed(0) + 'K' : h.views} views</div>
+      </div>
+    </div>
+  `).join('');
+}
+
+function renderNewEntries(entries) {
+  const list = document.getElementById('newEntriesList');
+  const count = document.getElementById('newCount');
+
+  if (!entries || entries.length === 0) {
+    count.textContent = '0';
+    list.innerHTML = `
+      <div class="no-data-placeholder">
+        <div class="icon">🔭</div>
+        Watching for new symbols…
+      </div>
+    `;
+    return;
+  }
+
+  count.textContent = entries.length.toString();
+  list.innerHTML = entries.map(e => {
+    const color = getSymbolColor(e.code);
+    return `
+      <div class="new-entry-item">
+        <div class="new-entry-left">
+          <div class="new-entry-icon" style="background: ${color}22; color: ${color}; border-color: ${color}44">${e.code.slice(0, 2)}</div>
+          <div>
+            <div class="new-entry-name">${e.code}</div>
+            <div class="new-entry-time">First seen ${timeAgo(e.first_seen)}</div>
+          </div>
+        </div>
+        <div class="new-entry-right">
+          <div class="new-entry-mentions">${e.mentions_6h} mentions</div>
+          <div class="new-entry-heat">🔥 ${e.heat_score}</div>
+        </div>
+      </div>
+    `;
+  }).join('');
+}
+
+function renderStats(stats) {
+  if (!stats) return;
+  document.getElementById('statPosts').textContent = (stats.collector?.total_posts_seen || 0).toLocaleString();
+  document.getElementById('statMentions').textContent = (stats.collector?.total_mentions_extracted || 0).toLocaleString();
+  document.getElementById('statUptime').textContent = formatUptime(stats.uptime_seconds || 0);
+
+  const lastPoll = stats.collector?.last_success_time;
+  document.getElementById('statLastUpdate').textContent = lastPoll ? timeAgo(lastPoll) : '—';
+
+  // Update status indicator
+  const dot = document.getElementById('statusDot');
+  const text = document.getElementById('statusText');
+  const fresh = lastPoll && (Date.now() / 1000 - lastPoll) < 300;
+  
+  if (fresh) {
+    dot.style.background = 'var(--accent-green)';
+    dot.style.boxShadow = '0 0 8px rgba(34, 197, 94, 0.5)';
+    text.textContent = 'Live';
+  } else if (stats.pipeline_running) {
+    dot.style.background = 'var(--accent-warm)';
+    dot.style.boxShadow = '0 0 8px rgba(255, 140, 66, 0.5)';
+    text.textContent = 'Polling…';
+  } else {
+    dot.style.background = 'var(--accent-red)';
+    dot.style.boxShadow = '0 0 8px rgba(239, 68, 68, 0.5)';
+    text.textContent = 'Offline';
+  }
+
+  document.getElementById('cycleBadge').textContent = 'Cycle #' + (stats.cycles_completed || 0);
+}
+
+// ── Main refresh loop ────────────────────────────────────────────────
+
+async function fetchHashtags() {
+  try {
+    const resp = await fetch(API_BASE + '/api/hashtags');
+    if (!resp.ok) throw new Error('HTTP ' + resp.status);
+    return await resp.json();
+  } catch (e) {
+    console.error('Failed to fetch hashtags:', e);
+    return null;
+  }
+}
+
+async function refresh() {
+  const [trending, risers, stats, hashtags] = await Promise.all([
+    fetchTrending(),
+    fetchRisers(),
+    fetchStats(),
+    fetchHashtags(),
+  ]);
+
+  if (trending) renderLeaderboard(trending.symbols);
+  if (risers) renderRisers(risers.risers);
+  renderStats(stats);
+  if (hashtags) renderHashtags(hashtags.hashtags);
+
+  // New entries from trending data
+  if (trending && trending.symbols) {
+    const newEntries = trending.symbols.filter(s => s.is_new_entry);
+    renderNewEntries(newEntries);
+  }
+
+  // If no risers from the API, show symbols flagged as rapid_riser in trending
+  if ((!risers || !risers.risers || risers.risers.length === 0) && trending && trending.symbols) {
+    const domRisers = trending.symbols.filter(s => s.is_rapid_riser || (s.price_change_24h && s.price_change_24h > 20));
+    if (domRisers.length > 0) renderRisers(domRisers);
+  }
+}
+
+// Initial load + auto-refresh
+refresh();
+setInterval(refresh, REFRESH_INTERVAL);
+</script>
+</body>
+</html>
